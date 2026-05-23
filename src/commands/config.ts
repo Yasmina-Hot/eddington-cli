@@ -9,6 +9,7 @@ export const conf = new Conf<Config>({
     defaultCitationFormat: "bibtex",
     defaultResultLimit: 10,
     cacheTtlMinutes: 60,
+    aiCacheTtl: 1440,
   },
 });
 
@@ -20,14 +21,21 @@ const VALID_KEYS: Record<string, string> = {
   "default-citation-format": "defaultCitationFormat",
   "default-result-limit": "defaultResultLimit",
   "cache-ttl-minutes": "cacheTtlMinutes",
+  "ai-provider": "aiProvider",
+  "ai-api-key": "aiApiKey",
+  "ai-model": "aiModel",
+  "ai-base-url": "aiBaseUrl",
+  "ai-cache-ttl": "aiCacheTtl",
 };
 
-function maskKey(val: string): string {
+const NUMBER_KEYS = new Set(["defaultResultLimit", "cacheTtlMinutes", "aiCacheTtl"]);
+
+export function maskKey(val: string): string {
   if (val.length <= 4) return "****";
   return val.slice(0, 4) + "****";
 }
 
-const SENSITIVE = ["pubmedApiKey", "semanticScholarApiKey", "kaggleKey"];
+const SENSITIVE = ["pubmedApiKey", "semanticScholarApiKey", "kaggleKey", "aiApiKey"];
 
 export function registerConfig(program: Command): void {
   const cmd = program.command("config").description("Manage CLI configuration and API keys");
@@ -42,7 +50,7 @@ export function registerConfig(program: Command): void {
         printInfo(`Valid keys: ${Object.keys(VALID_KEYS).join(", ")}`);
         process.exit(1);
       }
-      if (internalKey === "defaultResultLimit" || internalKey === "cacheTtlMinutes") {
+      if (NUMBER_KEYS.has(internalKey)) {
         const n = parseInt(value, 10);
         if (isNaN(n)) { printError("Value must be a number"); process.exit(1); }
         conf.set(internalKey as keyof Config, n as never);

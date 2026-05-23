@@ -6,6 +6,8 @@ import { getPubMedPaper } from "../api/pubmed.js";
 import { getOpenAlexPaper } from "../api/openalex.js";
 import * as db from "../lib/db.js";
 import { formatCitation } from "../lib/citations.js";
+import { chatCompletion, withAICache, isAIConfigured, SYSTEM_PROMPT } from "../lib/ai.js";
+import { conf } from "./config.js";
 import {
   printPaperDetail,
   printSuccess,
@@ -51,7 +53,8 @@ export function registerPaper(program: Command): void {
   cmd
     .command("get <id>")
     .description("Fetch full paper details by DOI, arXiv ID, or PMID")
-    .action(async (id: string) => {
+    .option("--ai", "Append an AI-generated 2-sentence summary after the details")
+    .action(async (id: string, opts: { ai?: boolean }) => {
       const spinner = ora("Fetching paper...").start();
       try {
         const paper = await resolvePaper(id);
@@ -61,6 +64,7 @@ export function registerPaper(program: Command): void {
           process.exit(1);
         }
         printPaperDetail(paper);
+        if (opts.ai) await appendAISummary(paper);
       } catch (err) {
         spinner.stop();
         printError(err instanceof Error ? err.message : String(err));
@@ -71,7 +75,8 @@ export function registerPaper(program: Command): void {
   cmd
     .command("abstract <id>")
     .description("Show only the abstract of a paper")
-    .action(async (id: string) => {
+    .option("--ai", "Append a plain-English AI explanation after the abstract")
+    .action(async (id: string, opts: { ai?: boolean }) => {
       const spinner = ora("Fetching abstract...").start();
       try {
         const paper = await resolvePaper(id);
@@ -87,6 +92,7 @@ export function registerPaper(program: Command): void {
         console.log();
         console.log(paper.abstract);
         console.log();
+        if (opts.ai) await appendAIExplain(paper);
       } catch (err) {
         spinner.stop();
         printError(err instanceof Error ? err.message : String(err));
@@ -170,4 +176,56 @@ export function registerPaper(program: Command): void {
       db.deletePaper(id);
       printSuccess(`Removed: "${paper.title}"`);
     });
+}
+
+async function appendAISummary(paper: Paper): Promise<void> {
+  if (!isAIConfigured(conf.store)) {
+    printInfo("AI not configured. Run: eddington ai setup");
+    return;
+  }
+  if (!paper.abstract) { printInfo("No abstract to summarize."); return; }
+  const spinner = ora("Generating AI summary...").start();
+  try {
+    const ttl = conf.get("aiCacheTtl") ?? 1440;
+    const summary = await withAICache(`ai-summary:${paper.id}`, ttl, () =>
+      chatCompletion(
+        [{ role: "user", content: `Summarize in 2-3 sentences:\n\nTitle: ${paper.title}\n\n${paper.abstract}` }],
+        SYSTEM_PROMPT,
+        conf.store,
+      ).then(r => r.content)
+    );
+    spinner.stop();
+    console.log(chalk.bold("AI Summary:"));
+    console.log(summary);
+    console.log();
+  } catch (err) {
+    spinner.stop();
+    printError(`AI error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function appendAIExplain(paper: Paper): Promise<void> {
+  if (!isAIConfigured(conf.store)) {
+    printInfo("AI not configured. Run: eddington ai setup");
+    return;
+  }
+  if (!paper.abstract) { printInfo("No abstract to explain."); return; }
+  const spinner = ora("Generating plain-English explanation...").start();
+  try {
+    const ttl = conf.get("aiCacheTtl") ?? 1440;
+    const explanation = await withAICache(`ai-explain:${paper.id}`, ttl, () =>
+      chatCompletion(
+        [{ role: "user", content: `Explain to a non-specialist in 3-4 plain sentences:\n\nTitle: ${paper.title}\n\n${paper.abstract}` }],
+        SYSTEM_PROMPT,
+        conf.store,
+      ).then(r => r.content)
+    );
+    spinner.stop();
+    console.log(chalk.bold("Plain-English Explanation:"));
+    console.log(explanation);
+    console.log();
+  } catch (err) {
+    spinner.stop();
+    printError(`AI error: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }

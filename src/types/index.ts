@@ -88,6 +88,17 @@ export interface SearchOptions {
 
 export type CitationFormat = "apa" | "mla" | "bibtex" | "chicago";
 
+export type AIProvider =
+  | "ollama"
+  | "lm-studio"
+  | "openrouter"
+  | "openai"
+  | "groq"
+  | "qwen"
+  | "anthropic"
+  | "gemini"
+  | "custom";
+
 export interface Config {
   pubmedApiKey?: string;
   semanticScholarApiKey?: string;
@@ -96,6 +107,22 @@ export interface Config {
   defaultCitationFormat: CitationFormat;
   defaultResultLimit: number;
   cacheTtlMinutes: number;
+  aiProvider?: AIProvider;
+  aiApiKey?: string;
+  aiModel?: string;
+  aiBaseUrl?: string;
+  aiCacheTtl: number;
+}
+
+export interface AIMessage {
+  role: "user" | "assistant" | "system";
+  content: string;
+}
+
+export interface AIResponse {
+  content: string;
+  model: string;
+  provider: string;
 }
 
 export interface SourceResult {

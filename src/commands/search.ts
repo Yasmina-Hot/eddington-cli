@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import pLimit from "p-limit";
 import ora from "ora";
+import chalk from "chalk";
 import readline from "readline";
 import { searchArxiv } from "../api/arxiv.js";
 import { searchPubMed } from "../api/pubmed.js";
@@ -9,6 +10,7 @@ import { searchCrossRef } from "../api/crossref.js";
 import { searchOpenAlex } from "../api/openalex.js";
 import * as db from "../lib/db.js";
 import { printPapersTable, printError, printInfo, printWarning } from "../lib/formatter.js";
+import { chatCompletion, isAIConfigured, SYSTEM_PROMPT } from "../lib/ai.js";
 import type { Paper, SearchOptions, SourceResult } from "../types/index.js";
 import { conf } from "./config.js";
 import { createHash } from "crypto";
@@ -64,6 +66,7 @@ export function registerSearch(program: Command): void {
     .option("-s, --sources <list>", "Comma-separated sources: arxiv,pubmed,ss,crossref,openalex", "all")
     .option("--no-cache", "Bypass cached results")
     .option("--json", "Output results as JSON")
+    .option("--ai-suggest", "Show AI-generated alternative search queries after results")
     .action(async (query: string, opts: {
       limit: string;
       year?: string;
@@ -72,6 +75,7 @@ export function registerSearch(program: Command): void {
       sources: string;
       cache: boolean;
       json?: boolean;
+      aiSuggest?: boolean;
     }) => {
       const limit = Math.max(1, Math.min(50, parseInt(opts.limit, 10) || 5));
       const sources = opts.sources === "all" ? ALL_SOURCES : opts.sources.split(",").map(s => s.trim().toLowerCase());
@@ -150,8 +154,33 @@ export function registerSearch(program: Command): void {
 
       printInfo(`Found ${papers.length} results in ${((Date.now() - start) / 1000).toFixed(1)}s`);
       printPapersTable(papers);
+
+      if (opts.aiSuggest) await showAISuggestedQueries(query, papers);
+
       await interactiveOpen(papers);
     });
+}
+
+async function showAISuggestedQueries(query: string, papers: Paper[]): Promise<void> {
+  if (!isAIConfigured(conf.store)) {
+    printInfo("Tip: run `eddington ai setup` to enable AI-suggested queries (--ai-suggest)");
+    return;
+  }
+  const spinner = ora("Generating related search queries...").start();
+  try {
+    const titles = papers.slice(0, 5).map(p => `- ${p.title} (${p.year})`).join("\n");
+    const prompt = `The user searched for: "${query}"\n\nTop results:\n${titles}\n\nSuggest 3 alternative or more specific search queries that would help find related papers the user may have missed. Output only the 3 queries, one per line, no numbering.`;
+    const res = await chatCompletion([{ role: "user", content: prompt }], SYSTEM_PROMPT, conf.store);
+    spinner.stop();
+    console.log();
+    console.log(chalk.bold("AI-suggested related queries:"));
+    res.content.split("\n").filter(l => l.trim()).forEach(line => {
+      console.log(chalk.cyan("  → ") + line.trim());
+    });
+    console.log();
+  } catch {
+    spinner.stop();
+  }
 }
 
 async function interactiveOpen(papers: Paper[]): Promise<void> {
